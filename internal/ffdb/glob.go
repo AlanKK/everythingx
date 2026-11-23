@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // glob is a parsed shell-style wildcard pattern (issue #109). It matches the
@@ -231,8 +233,13 @@ func HighlightSpans(name, term string) [][2]int {
 	if !ok {
 		return nil
 	}
-	spans := [][2]int{}
 	m := g.re.FindStringSubmatchIndex(name)
+	if m == nil && onlyCompatWildcards(term) {
+		// Search also returns literal matches for this term (see Search),
+		// so highlight name as a literal match.
+		return nil
+	}
+	spans := [][2]int{}
 	for i := 2; i+1 < len(m); i += 2 {
 		if m[i] >= 0 && m[i+1] > m[i] {
 			spans = append(spans, [2]int{m[i], m[i+1]})
@@ -252,4 +259,30 @@ func SplitBySpans(s string, spans [][2]int) []string {
 		pos = sp[1]
 	}
 	return append(parts, s[pos:])
+}
+
+// escapeCompatWildcards escapes the characters that NFKC turns into glob
+// syntax ("＊", "？", "［", "＼" and their small and vertical forms), so they
+// stay literal after normalization.
+func escapeCompatWildcards(term string) string {
+	var b strings.Builder
+	for _, r := range term {
+		if r >= utf8.RuneSelf {
+			switch n := norm.NFKC.String(string(r)); n {
+			case "*", "?", "[", `\`:
+				b.WriteString(`\` + n)
+				continue
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// onlyCompatWildcards reports whether term is a glob only because of
+// compatibility forms such as the fullwidth "？" and "＊", which are also
+// common in file names: with those taken literally, it has no wildcard.
+func onlyCompatWildcards(term string) bool {
+	_, ok := parseGlob(SearchName(escapeCompatWildcards(term)))
+	return !ok
 }
