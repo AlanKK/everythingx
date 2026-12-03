@@ -7,8 +7,6 @@
     <key>ProgramArguments</key>
     <array>
         <string>/usr/local/bin/everythingxd</string>
-        <string>--monitor_path=/</string>
-        <string>--db_path=/var/lib/everythingx/files.db</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

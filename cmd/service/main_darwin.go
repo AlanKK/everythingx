@@ -46,9 +46,10 @@ var noteDescription = map[fsevents.EventFlags]string{
 	fsevents.ItemIsSymlink:     "IsSymLink",
 }
 
-func shouldIgnorePath(path string) bool {
-	return strings.HasPrefix(path, "/System/Volumes/Data") || strings.HasPrefix(path, "/Volumes/.timemachine")
-}
+// legacyExcludes are the paths versions before the config file excluded in
+// code. They are not applied: the shipped config file lists them. They only
+// describe how an index built by such a version was scoped (see savedScope).
+var legacyExcludes = []string{"/System/Volumes/Data", "/Volumes/.timemachine"}
 
 var openSettingsOnce sync.Once
 
@@ -90,8 +91,8 @@ func setupSignalHandlers(db *sql.DB, es *fsevents.EventStream) {
 				gracefulShutdown(db, es)
 			case <-usr1Chan:
 				log.Println("Received SIGUSR1. Starting scan...")
-				scanPrioritizingHome(config.MonitorPath)
-				deleteMissing(config.MonitorPath)
+				scanAll()
+				deleteMissingAll()
 			}
 		}
 	}()
@@ -153,19 +154,20 @@ func main() {
 
 	if dbIsNew {
 		log.Println("Database is new. Scanning disk.")
-		scanPrioritizingHome(config.MonitorPath)
+		scanAll()
 	}
 
-	if !shared.FileExists(config.MonitorPath) {
-		log.Fatalf("Monitor path does not exist: %s", config.MonitorPath)
+	roots := activeScope.expandRoots()
+	if len(roots) == 0 {
+		log.Fatalf("None of the monitored paths exist: %s", activeScope)
 	}
 
-	dev, err := fsevents.DeviceForPath(config.MonitorPath)
+	dev, err := fsevents.DeviceForPath(roots[0])
 	if err != nil {
 		log.Fatalf("Failed to retrieve device for path: %v", err)
 	}
 
-	log.Printf("Monitoring path: %s.  Device %d UUID %d", config.MonitorPath, dev, fsevents.EventIDForDeviceBeforeTime(dev, time.Now()))
+	log.Printf("Monitoring paths: %s.  Device %d UUID %d", strings.Join(roots, ", "), dev, fsevents.EventIDForDeviceBeforeTime(dev, time.Now()))
 
 	var latency time.Duration = 10 * time.Second
 	if config.NoCache {
@@ -175,7 +177,7 @@ func main() {
 
 	es := &fsevents.EventStream{
 		Events:  make(chan []fsevents.Event, 30000),
-		Paths:   []string{config.MonitorPath},
+		Paths:   roots,
 		Latency: latency,
 		Device:  0,
 		Flags:   fsevents.FileEvents,
@@ -188,7 +190,7 @@ func main() {
 
 		for msg := range es.Events {
 			for _, event := range msg {
-				if shouldIgnorePath(event.Path) {
+				if !activeScope.inScope(event.Path) {
 					if verbose {
 						log.Printf("Ignoring path: %s", event.Path)
 					}
@@ -210,6 +212,7 @@ func main() {
 	}()
 
 	setupSignalHandlers(db, es)
+	go reconcileScope(config.DBPath, dbIsNew)
 
 	// Keep the program running
 	select {}

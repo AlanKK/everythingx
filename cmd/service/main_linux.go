@@ -22,24 +22,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ignorePaths contains Linux kernel virtual filesystems and other paths that
-// should not be indexed. They are not real files and change constantly.
-var ignorePaths = []string{
-	"/proc",
-	"/sys",
-	"/run",
-	"/dev",
-	"/snap",
-}
-
-func shouldIgnorePath(path string) bool {
-	for _, ignore := range ignorePaths {
-		if path == ignore || strings.HasPrefix(path, ignore+"/") {
-			return true
-		}
-	}
-	return false
-}
+// legacyExcludes are the paths versions before the config file excluded in
+// code. They are not applied: the shipped config file lists them. They only
+// describe how an index built by such a version was scoped, so upgrading
+// does not trigger a needless purge (see savedScope).
+var legacyExcludes = []string{"/proc", "/sys", "/run", "/dev", "/snap"}
 
 func reportPermissionError(path string) {
 	log.Printf("Permission denied scanning %s", path)
@@ -117,7 +104,7 @@ func parseFanotifyEvents(buf []byte, mountFDMap map[[2]int32]int) (records []*sh
 			path = parseDFIDNamePath(buf[extraStart:eventEnd], mountFDMap)
 		}
 
-		if path == "" || shouldIgnorePath(path) {
+		if path == "" || !activeScope.inScope(path) {
 			continue
 		}
 
@@ -333,7 +320,16 @@ func buildMountFDMap(fanotifyFD int, watchMask uint64) map[[2]int32]int {
 		mountPath := fields[1]
 		fsType := fields[2]
 
-		if skipFsTypes[fsType] || shouldIgnorePath(mountPath) {
+		if skipFsTypes[fsType] {
+			continue
+		}
+		// Only watch filesystems that can hold something in scope. With
+		// --monitor_path=/home this leaves out e.g. /mnt/live/... entirely,
+		// so the kernel never queues events we would throw away.
+		if !activeScope.mountRelevant(mountPath) {
+			if verbose {
+				log.Printf("Not monitoring filesystem %s: outside the monitored paths", mountPath)
+			}
 			continue
 		}
 
@@ -433,8 +429,14 @@ func setupFanotify(watchMask uint64) (int, map[[2]int32]int, error) {
 
 	mountFDMap := buildMountFDMap(fd, watchMask)
 	if len(mountFDMap) == 0 {
-		unix.Close(fd)
-		return -1, nil, fmt.Errorf("no filesystems could be monitored (are you root?)")
+		if activeScope.coversEverything() {
+			unix.Close(fd)
+			return -1, nil, fmt.Errorf("no filesystems could be monitored (are you root?)")
+		}
+		// With narrowed monitor paths this is legitimate: e.g. only
+		// /mnt/sdb* is monitored and no such drive is mounted yet. Keep
+		// running; scans still index whatever appears.
+		log.Printf("Warning: no filesystem under the monitored paths could be watched for live changes (%s); changes are picked up only by rescans", activeScope)
 	}
 
 	return fd, mountFDMap, nil
@@ -474,8 +476,8 @@ func setupSignalHandlers(db *sql.DB, fh *fanotifyHandle) {
 				gracefulShutdown(db, fh)
 			case <-usr1Chan:
 				log.Println("Received SIGUSR1. Starting scan...")
-				scanPrioritizingHome(config.MonitorPath)
-				deleteMissing(config.MonitorPath)
+				scanAll()
+				deleteMissingAll()
 			}
 		}
 	}()
@@ -616,7 +618,7 @@ func indexMovedDir(root string) {
 		if err != nil || path == root {
 			return nil
 		}
-		if shouldIgnorePath(path) {
+		if !activeScope.inScope(path) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -661,8 +663,8 @@ func triggerRescan(reason string) {
 				}
 			}
 			log.Printf("%s, starting full rescan to recover", reason)
-			scanPrioritizingHome(config.MonitorPath)
-			deleteMissing(config.MonitorPath)
+			scanAll()
+			deleteMissingAll()
 
 			rescanMu.Lock()
 			if !rescanAgain {
@@ -696,11 +698,11 @@ func main() {
 
 	if dbIsNew {
 		log.Println("Database is new. Scanning disk.")
-		scanPrioritizingHome(config.MonitorPath)
+		scanAll()
 	}
 
-	if !shared.FileExists(config.MonitorPath) {
-		log.Fatalf("Monitor path does not exist: %s", config.MonitorPath)
+	if len(activeScope.expandRoots()) == 0 {
+		log.Printf("Warning: none of the monitored paths exist yet (%s)", activeScope)
 	}
 
 	// FAN_REPORT_DFID_NAME requires kernel 5.9+. It gives us the parent directory
@@ -715,6 +717,7 @@ func main() {
 
 	setupSignalHandlers(db, fh)
 	startMovedDirIndexer()
+	go reconcileScope(config.DBPath, dbIsNew)
 
 	// Event reader goroutine. Uses blocking reads (no FAN_NONBLOCK),
 	// so the goroutine parks with zero CPU until events arrive. On a fatal

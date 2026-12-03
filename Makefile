@@ -128,13 +128,18 @@ pkg: app
 	rm -rf $(PKG_ROOT) $(PKG_SCRIPTS)
 	mkdir -p $(PKG_ROOT)/Applications \
 	         $(PKG_ROOT)/usr/local/bin \
-	         $(PKG_ROOT)/Library/LaunchDaemons
+	         $(PKG_ROOT)/Library/LaunchDaemons \
+	         $(PKG_ROOT)/usr/local/share/everythingx
 	cp -R EverythingX.app $(PKG_ROOT)/Applications/
 	cp $(SERVICE_BIN) $(PKG_ROOT)/usr/local/bin/everythingxd
 	cp $(CLI_BIN)     $(PKG_ROOT)/usr/local/bin/ev
 	chmod +x $(PKG_ROOT)/usr/local/bin/everythingxd $(PKG_ROOT)/usr/local/bin/ev
 	cp $(SERVICE_DIR)/com.github.alankk.everythingxd.plist \
 	   $(PKG_ROOT)/Library/LaunchDaemons/
+	# A template only: the pkg payload is overwritten on upgrade, so
+	# postinstall copies it to /usr/local/etc only when no config exists.
+	cp package/config/everythingxd-macos.conf \
+	   $(PKG_ROOT)/usr/local/share/everythingx/everythingxd.conf.default
 	mkdir -p $(PKG_SCRIPTS)
 	cp package/scripts/postinstall-macos.sh $(PKG_SCRIPTS)/postinstall
 	chmod +x $(PKG_SCRIPTS)/postinstall

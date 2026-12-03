@@ -22,6 +22,14 @@ chmod +x /Applications/EverythingX.app
 echo 'Creating data directory /var/lib/everythingx'
 mkdir -p /var/lib/everythingx
 
+# Service settings. Never overwrite: it holds the user's monitor_path and
+# exclude settings.
+if [ ! -e /usr/local/etc/everythingxd.conf ]; then
+    echo 'Installing settings file /usr/local/etc/everythingxd.conf'
+    mkdir -p /usr/local/etc
+    install -m 644 "${SCRIPT_DIR}/package/config/everythingxd-macos.conf" /usr/local/etc/everythingxd.conf
+fi
+
 echo 'Installing launchd service'
 cp -f "${SCRIPT_DIR}/cmd/service/com.github.alankk.everythingxd.plist" /Library/LaunchDaemons/com.github.alankk.everythingxd.plist
 chmod 644 /Library/LaunchDaemons/com.github.alankk.everythingxd.plist

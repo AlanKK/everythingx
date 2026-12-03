@@ -40,6 +40,11 @@ mkdir -p /var/lib/everythingx
 echo 'Installing systemd service'
 cp -f "${SCRIPT_DIR}/cmd/service/everythingxd.service" /etc/systemd/system/everythingxd.service
 chmod 644 /etc/systemd/system/everythingxd.service
+# Service settings. Never overwrite: it holds the user's monitor_path and
+# exclude settings.
+if [ ! -e /usr/local/etc/everythingxd.conf ]; then
+    install -D -m 644 "${SCRIPT_DIR}/package/config/everythingxd-linux.conf" /usr/local/etc/everythingxd.conf
+fi
 
 echo 'Enabling and (re)starting service'
 systemctl daemon-reload

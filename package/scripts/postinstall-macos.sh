@@ -11,6 +11,16 @@ LABEL=com.github.alankk.everythingxd
 echo 'Creating data directory /var/lib/everythingx'
 mkdir -p /var/lib/everythingx
 
+# Settings file. The pkg ships only a template; never overwrite the user's
+# copy, which holds their monitor_path and exclude settings.
+CONF=/usr/local/etc/everythingxd.conf
+if [ ! -e "$CONF" ]; then
+    echo "Installing settings file $CONF"
+    mkdir -p /usr/local/etc
+    cp /usr/local/share/everythingx/everythingxd.conf.default "$CONF"
+    chmod 644 "$CONF"
+fi
+
 echo 'Setting launchd plist ownership'
 chmod 644 "$PLIST"
 chown root:wheel "$PLIST"

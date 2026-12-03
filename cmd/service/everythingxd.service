@@ -4,7 +4,10 @@ After=local-fs.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/everythingxd --monitor_path=/ --db_path=/var/lib/everythingx/files.db
+# Settings (monitor_path, exclude, db_path, ...) are read by everythingxd
+# itself from /usr/local/etc/everythingxd.conf, which is kept on upgrades.
+# Options added here override that file.
+ExecStart=/usr/local/bin/everythingxd
 Restart=always
 StandardOutput=append:/var/log/everythingxd.log
 StandardError=append:/var/log/everythingxd.log
