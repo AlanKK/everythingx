@@ -35,6 +35,14 @@ contents:
     file_info:
       mode: 0644
 
+  # Service settings (monitor_path, exclude, ...). A config file, so upgrades
+  # keep the user's edits.
+  - src: package/config/everythingxd-linux.conf
+    dst: /usr/local/etc/everythingxd.conf
+    type: config|noreplace
+    file_info:
+      mode: 0644
+
   # Desktop entry for GUI launcher integration. The basename must match the
   # app ID (AppID in cmd/everythingx/assets.go): Wayland compositors look up
   # the window's app_id as <app_id>.desktop to find its icon and name.

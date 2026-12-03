@@ -81,7 +81,7 @@ func TestDeleteMissing(t *testing.T) {
 
 			// Mock FullPathLikeQueryEach
 			fullPathLikeQueryEach = func(root string, fn func(string)) error {
-				assert.Equal(t, tc.root, root, "root path should match")
+				assert.Equal(t, tc.root+"/", root, "deleteMissing should query under root + \"/\"")
 				for _, p := range tc.dbPaths {
 					fn(p)
 				}
