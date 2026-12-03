@@ -109,7 +109,7 @@ These only apply when you type `ev` at the prompt. Scripts, `sudo ev …` and `$
 Both take absolute paths. They can appear on several lines and also take comma-separated lists. Glob patterns such as `/mnt/sdb*` or `/home/*/.snapshots` are allowed. `~` is not expanded. When either one changes, files that are now out of scope are removed from the index the next time the service starts.
 
 ```ini
-# Only /home and storage drives under /mnt, leaving out Porteus's module images
+# Only /home and storage drives under /mnt
 monitor_path = /home, /mnt/sd*, /mnt/nvme*
 exclude = /mnt/live
 
