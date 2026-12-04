@@ -101,7 +101,7 @@ These only apply when you type `ev` at the prompt. Scripts, `sudo ev …` and `$
 `everythingxd` gets file change events from the kernel: FSEvents on macOS, and fanotify on Linux (needs root and kernel 5.9+). It also does an occasional full scan to catch anything it missed.
 
 ### Choosing what gets indexed
-`everythingxd` reads its settings from `/usr/local/etc/everythingxd.conf` on both Linux and macOS. It reads them whether the service manager starts it or you run it by hand. Options on the command line override the file: `--monitor_path` replaces the file's paths and `--exclude` adds to them. `--config` points to a different file.
+`everythingxd` reads its settings from `/usr/local/etc/everythingxd.conf` on both Linux and macOS. Options on the command line override the file: `--monitor_path` replaces the file's paths and `--exclude` adds to them. `--config` points to a different file.
 
 - `monitor_path`: index only these paths. The default `/` covers every mounted drive.
 - `exclude`: leave these paths out of the index.
