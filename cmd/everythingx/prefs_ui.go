@@ -113,10 +113,10 @@ func appearanceTab() fyne.CanvasObject {
 		dropFocus(textSize)
 		for _, s := range textScales {
 			if s.label == label && s.scale != prefs.TextScale {
-				ratio := s.scale / prefs.TextScale
+				before := prefs.textSize()
 				prefs.TextScale = s.scale
 				appearanceChanged()
-				scaleColumnWidths(float32(ratio))
+				scaleColumnWidths(prefs.textSize() / before)
 			}
 		}
 	}
@@ -126,8 +126,10 @@ func appearanceTab() fyne.CanvasObject {
 	font.OnChanged = func(label string) {
 		dropFocus(font)
 		if i := slices.Index(fontLabels, label); i >= 0 && fontChoices[i] != prefs.Font {
+			before := prefs.textSize()
 			prefs.Font = fontChoices[i]
 			appearanceChanged()
+			scaleColumnWidths(prefs.textSize() / before) // only System has the desktop's size
 		}
 	}
 
@@ -150,9 +152,9 @@ func appearanceTab() fyne.CanvasObject {
 		widget.NewFormItem("Accent color", accent),
 		&widget.FormItem{Text: "Match color", Widget: match,
 			HintText: "The part of a name that matches the search"},
-		&widget.FormItem{Text: "Font", Widget: container.NewHBox(font),
+		&widget.FormItem{Text: "Font", Widget: container.NewHBox(onList(font)),
 			HintText: "System uses your desktop's interface font"},
-		widget.NewFormItem("Text size", container.NewHBox(textSize)),
+		widget.NewFormItem("Text size", container.NewHBox(onList(textSize))),
 		widget.NewFormItem("Density", density),
 	))
 }
@@ -223,7 +225,7 @@ func resultsTab() fyne.CanvasObject {
 	}
 
 	return container.NewVScroll(widget.NewForm(
-		widget.NewFormItem("Maximum results", container.NewHBox(limit)),
+		widget.NewFormItem("Maximum results", container.NewHBox(onList(limit))),
 		&widget.FormItem{Text: "Hidden files", Widget: hidden,
 			HintText: "Names starting with a dot, and everything inside such folders"},
 		widget.NewFormItem("Size units", units),
@@ -402,6 +404,7 @@ func saveLayout() {
 			prefs.ColumnWidths[col] = w
 		}
 	}
+	prefs.ColumnTextSize = prefs.textSize()
 	prefs.SortCol, prefs.SortAsc = sortCol, sortAsc
 	savePrefs()
 }

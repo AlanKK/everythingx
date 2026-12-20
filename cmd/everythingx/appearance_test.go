@@ -104,8 +104,8 @@ func TestSelectedRowTextColour(t *testing.T) {
 	if c := nameSegments([]string{"", "down", "loads"}, false)[0].(*widget.TextSegment).Style.ColorName; c != colorNameMatch {
 		t.Errorf("unselected match colour = %q, want the match colour", c)
 	}
-	if c := textSegment("/tmp", fyne.TextAlignLeading, false).Style.ColorName; c != "" {
-		t.Errorf("unselected text colour = %q, want the theme's foreground", c)
+	if c := textSegment("/tmp", fyne.TextAlignLeading, false).Style.ColorName; c != colorNameListText {
+		t.Errorf("unselected text colour = %q, want the list text colour", c)
 	}
 }
 
@@ -115,8 +115,8 @@ func TestRowIconColours(t *testing.T) {
 	stubFileTypeIcon(t, nil)
 	dir := &shared.SearchResult{Fullpath: "/tmp/d", ObjectType: shared.ItemIsDir}
 	file := &shared.SearchResult{Fullpath: "/tmp/f.txt", ObjectType: shared.ItemIsFile}
-	if got := rowIcon(file, false); got != iconForRow(file) {
-		t.Errorf("unselected file icon = %s, want the theme's", got.Name())
+	if got := rowIcon(file, false).(*theme.ThemedResource).ColorName; got != colorNameListText {
+		t.Errorf("unselected file icon colour = %q, want the list text colour", got)
 	}
 	if got := rowIcon(dir, false).(*theme.ThemedResource).ColorName; got != theme.ColorNamePrimary {
 		t.Errorf("folder icon colour = %q, want primary", got)

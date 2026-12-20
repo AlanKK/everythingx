@@ -768,7 +768,7 @@ var rowIcons = map[[2]string]fyne.Resource{}
 // rowIcon is the icon a row draws: the system's full-colour icon, unchanged
 // on a selected row as in Finder and Nautilus, or else iconForRow's in the
 // text colour on a selected row, the accent colour for a folder (as GTK file
-// lists draw folders) and the theme's own colour otherwise.
+// lists draw folders) and the list's text colour otherwise.
 func rowIcon(r *shared.SearchResult, selected bool) fyne.Resource {
 	if res := fileTypeIcon(r); res != nil {
 		return res
@@ -781,7 +781,7 @@ func rowIcon(r *shared.SearchResult, selected bool) fyne.Resource {
 	case r.ObjectType == shared.ItemIsDir:
 		colorName = theme.ColorNamePrimary
 	default:
-		return res
+		colorName = colorNameListText
 	}
 	key := [2]string{res.Name(), string(colorName)}
 	if c, ok := rowIcons[key]; ok {
@@ -799,12 +799,12 @@ func rowIcon(r *shared.SearchResult, selected bool) fyne.Resource {
 var nameHighlightMaxWidth float32 = 360
 
 // cellColor is the text colour for a cell: the one that reads on the solid
-// selection, or "" for the theme's foreground.
+// selection, or the list's own.
 func cellColor(selected bool) fyne.ThemeColorName {
 	if selected {
 		return theme.ColorNameForegroundOnPrimary
 	}
-	return ""
+	return colorNameListText
 }
 
 // textSegment builds a plain cell segment. RichText truncates a trailing
@@ -925,7 +925,7 @@ func makeTable() *widget.Table {
 			case selected:
 				highlight = theme.Color(colorNameSelectedRow)
 			case id.Row == hoveredRow:
-				highlight = theme.Color(theme.ColorNameHover)
+				highlight = theme.Color(colorNameListHover)
 			}
 			if bg.FillColor != highlight {
 				bg.FillColor = highlight
@@ -1201,8 +1201,10 @@ var indexStatus *widget.Label
 
 // logoResource is the app logo that reads on the current background: white
 // and orange on dark, orange and black on light.
-func logoResource() fyne.Resource {
-	if appTheme.Variant() == theme.VariantDark {
+func logoResource() fyne.Resource { return logoFor(appTheme.Variant()) }
+
+func logoFor(v fyne.ThemeVariant) fyne.Resource {
+	if v == theme.VariantDark {
 		return resourceFolderWhiteOrange5122xPng
 	}
 	return resourceFolderOrangeBlack5122xPng
@@ -1215,7 +1217,7 @@ var emptyLogo *canvas.Image
 // makeEmptyState builds the logo and prompt shown when there is nothing to
 // list, so the window never opens blank. Hidden until updateEmptyState decides.
 func makeEmptyState() *fyne.Container {
-	img := canvas.NewImageFromResource(logoResource())
+	img := canvas.NewImageFromResource(logoFor(appTheme.listVariant()))
 	emptyLogo = img
 	img.FillMode = canvas.ImageFillContain
 	img.SetMinSize(fyne.NewSize(128, 128))
@@ -1223,7 +1225,7 @@ func makeEmptyState() *fyne.Container {
 	prompt := widget.NewLabelWithStyle("Type to search", fyne.TextAlignCenter, fyne.TextStyle{Bold: true})
 	indexLabel = widget.NewLabelWithStyle("Counting indexed files…", fyne.TextAlignCenter, fyne.TextStyle{})
 
-	emptyState = container.NewCenter(container.NewVBox(img, prompt, indexLabel))
+	emptyState = container.NewCenter(container.NewVBox(img, onList(prompt), onList(indexLabel)))
 	emptyState.Hide()
 	return emptyState
 }
@@ -1343,7 +1345,7 @@ func loadUI(db *sql.DB, instanceLn net.Listener) {
 
 	listBackground := canvas.NewRectangle(appTheme.Color(colorNameList, appTheme.Variant()))
 	content := container.NewBorder(
-		container.NewPadded(entry),
+		container.NewPadded(onList(entry)),
 		container.NewVBox(widget.NewSeparator(),
 			container.NewBorder(nil, nil, nil, indexStatus, statusBar)),
 		nil,
@@ -1384,7 +1386,7 @@ func loadUI(db *sql.DB, instanceLn net.Listener) {
 		fyne.Do(func() {
 			listBackground.FillColor = appTheme.Color(colorNameList, appTheme.Variant())
 			listBackground.Refresh()
-			if res := logoResource(); emptyLogo != nil && emptyLogo.Resource != res {
+			if res := logoFor(appTheme.listVariant()); emptyLogo != nil && emptyLogo.Resource != res {
 				emptyLogo.Resource = res
 				emptyLogo.Refresh()
 			}
@@ -1394,7 +1396,7 @@ func loadUI(db *sql.DB, instanceLn net.Listener) {
 		c := loadSystemColors()
 		fyne.Do(func() {
 			// kdeglobals also contains settings unrelated to colour.
-			if c != nil && *c != *systemColors {
+			if c != nil && (systemColors == nil || *c != *systemColors) {
 				systemColors = c
 				applyAppearance()
 			}

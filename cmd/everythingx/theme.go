@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -19,6 +20,12 @@ const colorNameGrid fyne.ThemeColorName = "everythingxGrid"
 const (
 	colorNameList        fyne.ThemeColorName = "everythingxList"
 	colorNameSelectedRow fyne.ThemeColorName = "everythingxSelectedRow"
+
+	// Text on colorNameList or an input field. A desktop scheme can pair a
+	// dark window with a light list, so the window's text colour won't do.
+	colorNameListText        fyne.ThemeColorName = "everythingxListText"
+	colorNameListPlaceHolder fyne.ThemeColorName = "everythingxListPlaceHolder"
+	colorNameListHover       fyne.ThemeColorName = "everythingxListHover"
 )
 
 var (
@@ -134,6 +141,17 @@ func (th *everythingxTheme) Variant() fyne.ThemeVariant {
 	return fyne.CurrentApp().Settings().ThemeVariant()
 }
 
+// listVariant is the variant that suits the results list's background.
+func (th *everythingxTheme) listVariant() fyne.ThemeVariant {
+	if systemColors == nil || th.forced {
+		return th.Variant()
+	}
+	if isDark(systemColors.list) {
+		return theme.VariantDark
+	}
+	return theme.VariantLight
+}
+
 // Font draws with the chosen font. Monospace text, such as the command on the
 // Shortcut tab, is Roboto Mono whatever the choice.
 func (th *everythingxTheme) Font(s fyne.TextStyle) fyne.Resource {
@@ -220,9 +238,17 @@ func (th *everythingxTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) co
 			return c.windowText
 		case theme.ColorNameInputBackground, colorNameList:
 			return c.list
+		case colorNameListText:
+			return c.listText
 		}
 	}
 	switch n {
+	case colorNameListText:
+		n = theme.ColorNameForeground
+	case colorNameListPlaceHolder:
+		n, v = theme.ColorNamePlaceHolder, th.listVariant()
+	case colorNameListHover:
+		n, v = theme.ColorNameHover, th.listVariant()
 	case colorNameList:
 		n = theme.ColorNameBackground
 	case colorNameSelectedRow:
@@ -293,6 +319,45 @@ func (th *everythingxTheme) Size(n fyne.ThemeSizeName) float32 {
 	default:
 		return theme.DefaultTheme().Size(n)
 	}
+}
+
+// listTheme is the app's theme for widgets drawn on the list or input
+// background. Pop-up menus don't inherit it, and draw on the window colour.
+type listTheme struct {
+	*everythingxTheme
+}
+
+func (l listTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+	switch n {
+	case theme.ColorNameForeground:
+		n = colorNameListText
+	case theme.ColorNamePlaceHolder:
+		n = colorNameListPlaceHolder
+	case theme.ColorNameHover, theme.ColorNameFocus:
+		// A Select fills with these instead of the input background, so
+		// tint that rather than let the window show through.
+		if n == theme.ColorNameHover {
+			n = colorNameListHover
+		}
+		if systemColors != nil && !l.forced {
+			return blend(l.everythingxTheme.Color(n, v), systemColors.list)
+		}
+	}
+	return l.everythingxTheme.Color(n, v)
+}
+
+// blend draws the translucent colour over on the opaque colour under.
+func blend(over color.Color, under color.NRGBA) color.NRGBA {
+	o := color.NRGBAModel.Convert(over).(color.NRGBA)
+	mix := func(o8, u8 uint8) uint8 {
+		return uint8((int(o8)*int(o.A) + int(u8)*(255-int(o.A))) / 255)
+	}
+	return color.NRGBA{R: mix(o.R, under.R), G: mix(o.G, under.G), B: mix(o.B, under.B), A: 0xff}
+}
+
+// onList gives obj the text colours that read on the list or input background.
+func onList(obj fyne.CanvasObject) fyne.CanvasObject {
+	return container.NewThemeOverride(obj, listTheme{appTheme})
 }
 
 // menuTheme is the theme of the results' right-click menu. Fyne sizes a menu

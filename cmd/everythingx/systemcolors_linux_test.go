@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -15,6 +17,7 @@ ForegroundNormal=255,255,255
 
 [Colors:View]
 BackgroundNormal=20,20,20
+ForegroundNormal=210,210,210
 DecorationFocus=122,68,201
 
 [Colors:Window]
@@ -101,5 +104,60 @@ func TestThemeSystemColors(t *testing.T) {
 	}
 	if got := th.Color(colorNameSelectedRow, theme.VariantDark); got != red.color {
 		t.Errorf("selected row with Red chosen = %v, want %v", got, red.color)
+	}
+}
+
+// A scheme can pair a dark window with a light list. Text on the list and in
+// the search box must then use the list's text colour, not the window's.
+func TestMixedSchemeListText(t *testing.T) {
+	defer func(c *colorSet) { systemColors = c }(systemColors)
+	dark, light := color.NRGBA{R: 49, G: 54, B: 59, A: 255}, color.NRGBA{R: 252, G: 252, B: 252, A: 255}
+	systemColors = &colorSet{window: dark, windowText: light, list: light, listText: dark}
+
+	th := &everythingxTheme{}
+	th.setPrefs(defaultPrefs())
+	if got := th.Color(cellColor(false), th.Variant()); got != dark {
+		t.Errorf("row text = %v, want the list's %v", got, dark)
+	}
+	if got := (listTheme{th}).Color(theme.ColorNameForeground, th.Variant()); got != dark {
+		t.Errorf("search text = %v, want the list's %v", got, dark)
+	}
+	if got := th.Color(theme.ColorNameForeground, th.Variant()); got != light {
+		t.Errorf("window text = %v, want %v", got, light)
+	}
+	// A Select fills with these instead of the input background.
+	for _, n := range []fyne.ThemeColorName{theme.ColorNameHover, theme.ColorNameFocus} {
+		if got := (listTheme{th}).Color(n, th.Variant()).(color.NRGBA); got.A != 0xff || isDark(got) {
+			t.Errorf("%s = %v, want an opaque light colour behind dark text", n, got)
+		}
+	}
+	if th.listVariant() != theme.VariantLight {
+		t.Error("light list taken for a dark one")
+	}
+}
+
+// Changes are seen in every config directory, even if no scheme was readable
+// at startup.
+func TestWatchSystemColors(t *testing.T) {
+	defer func(c *colorSet) { systemColors = c }(systemColors)
+	systemColors = nil
+	home, sys := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("XDG_CONFIG_DIRS", filepath.Join(sys, "missing")+":"+sys)
+	t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
+
+	changed := make(chan struct{}, 100)
+	watchSystemColors(func() { changed <- struct{}{} })
+	for _, d := range []string{home, sys} {
+		for len(changed) > 0 {
+			<-changed
+		}
+		writeFile(t, filepath.Join(d, "kdeglobals"), testScheme)
+		select {
+		case <-changed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no change reported for %s", d)
+		}
+		time.Sleep(50 * time.Millisecond) // let the write's other events arrive
 	}
 }
