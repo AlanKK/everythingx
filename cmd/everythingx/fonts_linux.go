@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"math"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,15 +19,17 @@ const fontLookupTimeout = time.Second
 // interface font, as GTK apps use it, else fontconfig's sans-serif. Either is
 // resolved through fontconfig, which substitutes a family that isn't installed
 // just as GTK does, so the result matches what GTK apps draw with.
-func systemFontPaths() [4]string {
+func systemFontPaths() ([4]string, float32) {
 	ctx, cancel := context.WithTimeout(context.Background(), fontLookupTimeout)
 	defer cancel()
 
 	family := "sans-serif"
+	var size float32
 	if out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "font-name").Output(); err == nil {
 		if f := gtkFontFamily(string(out)); f != "" {
 			family = f
 		}
+		size = gtkFontPixels(string(out))
 	}
 
 	var paths [4]string
@@ -41,7 +45,7 @@ func systemFontPaths() [4]string {
 		}()
 	}
 	wg.Wait()
-	return paths
+	return paths, size
 }
 
 // gtkFontFamily takes the family from a GTK font description as gsettings
@@ -55,4 +59,17 @@ func gtkFontFamily(setting string) string {
 		fields = fields[:n-1] // the point size
 	}
 	return strings.Join(fields, " ")
+}
+
+// gtkFontPixels returns a GTK font description's size in whole pixels at 96 DPI, or 0.
+func gtkFontPixels(setting string) float32 {
+	fields := strings.Fields(strings.Trim(strings.TrimSpace(setting), "'\""))
+	if len(fields) < 2 {
+		return 0
+	}
+	points, err := strconv.ParseFloat(fields[len(fields)-1], 32)
+	if err != nil || points <= 0 {
+		return 0
+	}
+	return float32(math.Round(points * 96 / 72))
 }
