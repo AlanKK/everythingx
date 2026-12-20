@@ -44,3 +44,5 @@ require (
 	golang.org/x/image v0.47.0 // indirect
 	golang.org/x/net v0.61.0 // indirect
 )
+
+replace github.com/go-text/render => ./third_party/go-text-render
