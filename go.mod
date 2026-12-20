@@ -13,7 +13,7 @@ require (
 	github.com/rymdport/portal v0.4.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sys v0.51.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
