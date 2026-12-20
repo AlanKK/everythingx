@@ -21,6 +21,8 @@ var fontChoices = []string{fontSystem, fontFyne, fontMono}
 // A face the system has no file for is the regular one.
 type fontSet struct {
 	regular, bold, italic, boldItalic fyne.Resource
+
+	size float32 // pixels, 0 if unknown
 }
 
 func (f *fontSet) face(s fyne.TextStyle) fyne.Resource {
@@ -45,12 +47,12 @@ var systemFonts *fontSet
 // lookup doesn't find, or finds in a format Fyne can't draw, falls back to the
 // regular face; without a regular face systemFonts stays nil.
 func loadSystemFonts() {
-	paths := systemFontPaths()
+	paths, size := systemFontPaths()
 	regular := loadFontFile(paths[0])
 	if regular == nil {
 		return
 	}
-	set := &fontSet{regular: regular, bold: regular, italic: regular, boldItalic: regular}
+	set := &fontSet{regular: regular, bold: regular, italic: regular, boldItalic: regular, size: size}
 	for i, dst := range []*fyne.Resource{&set.bold, &set.italic, &set.boldItalic} {
 		if paths[i+1] == paths[0] {
 			continue // a variable font, or no such face: Fyne can't pick its weight

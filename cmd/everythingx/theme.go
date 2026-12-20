@@ -278,8 +278,12 @@ func (th *everythingxTheme) Size(n fyne.ThemeSizeName) float32 {
 		theme.SizeNameSubHeadingText, theme.SizeNameInlineIcon:
 		// Icons in rows scale with the text so rows keep their proportions.
 		size := theme.DefaultTheme().Size(n)
-		if n == theme.SizeNameInlineIcon && th.compact {
-			size = compactIconSize
+		if n == theme.SizeNameInlineIcon {
+			if th.compact {
+				size = compactIconSize
+			}
+		} else if systemFonts != nil && systemFonts.size > 0 && th.font != fontFyne && th.font != fontMono {
+			size *= systemFonts.size / theme.DefaultTheme().Size(theme.SizeNameText)
 		}
 		if th.textScale > 0 {
 			size *= th.textScale

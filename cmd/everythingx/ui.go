@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -1024,7 +1025,10 @@ func (rowBandLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 }
 
 func (rowBandLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
-	return objects[1].MinSize()
+	// Fractional heights space rows unevenly.
+	size := objects[1].MinSize()
+	size.Height = float32(math.Ceil(float64(size.Height)))
+	return size
 }
 
 var headerTitles = [4]string{"Name", "Path", "Size", "Last Modified"}
