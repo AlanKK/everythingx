@@ -518,3 +518,51 @@ func findWidgetWith[T fyne.CanvasObject](o fyne.CanvasObject, match func(T) bool
 func toNRGBA(c color.Color) color.NRGBA {
 	return color.NRGBAModel.Convert(c).(color.NRGBA)
 }
+
+// Columns follow the desktop's font size, including widths remembered at
+// another size or by a version that didn't store the size.
+func TestColumnWidthFollowsSystemFont(t *testing.T) {
+	defer func(f *fontSet) { systemFonts = f }(systemFonts)
+	systemFonts = &fontSet{size: 21} // 1.5 times Fyne's 14
+	p := defaultPrefs()
+	if got, want := p.columnWidth(2), defaultColumnWidths[2]*1.5; got != want {
+		t.Errorf("default Size width = %v, want %v", got, want)
+	}
+	p.ColumnWidths = [numColumns]float32{400, 600, 100, 200}
+	if got := p.columnWidth(2); got != 150 {
+		t.Errorf("width remembered without a size = %v, want 150", got)
+	}
+	p.ColumnTextSize = 21
+	if got := p.columnWidth(2); got != 100 {
+		t.Errorf("width remembered at this size = %v, want 100", got)
+	}
+	p.Font = fontFyne
+	if got, want := p.columnWidth(2), float32(100)*(14.0/21); got != want {
+		t.Errorf("width after leaving the system font = %v, want %v", got, want)
+	}
+}
+
+func TestFontChoiceScalesColumns(t *testing.T) {
+	defer func(f *fontSet) { systemFonts = f }(systemFonts)
+	systemFonts = &fontSet{regular: theme.DefaultTheme().Font(fyne.TextStyle{}), size: 21}
+	systemFonts.bold, systemFonts.italic, systemFonts.boldItalic = systemFonts.regular, systemFonts.regular, systemFonts.regular
+	p := defaultPrefs()
+	p.Font = fontFyne
+	usePrefs(t, p)
+	table := makeTable()
+	defer func() { tableData = nil }()
+
+	content := appearanceTab()
+	test.NewTempWindow(t, content)
+	sel := findWidgetWith(content, func(s *widget.Select) bool { return slices.Contains(s.Options, "Monospace") })
+	if sel == nil {
+		t.Fatal("no font choice on the Appearance tab")
+	}
+	sel.SetSelected("System")
+	if got, want := tableColumnWidths(table)[2], defaultColumnWidths[2]*1.5; got != want {
+		t.Errorf("Size width after choosing System = %v, want %v", got, want)
+	}
+	if prefs.ColumnTextSize != 21 {
+		t.Errorf("stored text size = %v, want 21", prefs.ColumnTextSize)
+	}
+}

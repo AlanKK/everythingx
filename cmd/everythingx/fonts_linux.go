@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,17 +16,20 @@ import (
 const fontLookupTimeout = time.Second
 
 // systemFontPaths finds the files of the desktop's UI font: regular, bold,
-// italic and bold italic, "" for any not found. The family is GNOME's
-// interface font, as GTK apps use it, else fontconfig's sans-serif. Either is
-// resolved through fontconfig, which substitutes a family that isn't installed
-// just as GTK does, so the result matches what GTK apps draw with.
+// italic and bold italic, "" for any not found. The family is Plasma's general
+// font on KDE, else GNOME's interface font, as GTK apps use it, else
+// fontconfig's sans-serif. Each is resolved through fontconfig, which
+// substitutes a family that isn't installed just as GTK does, so the result
+// matches what the desktop's apps draw with.
 func systemFontPaths() ([4]string, float32) {
 	ctx, cancel := context.WithTimeout(context.Background(), fontLookupTimeout)
 	defer cancel()
 
 	family := "sans-serif"
 	var size float32
-	if out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "font-name").Output(); err == nil {
+	if onKDE() {
+		family, size = kdeFont()
+	} else if out, err := exec.CommandContext(ctx, "gsettings", "get", "org.gnome.desktop.interface", "font-name").Output(); err == nil {
 		if f := gtkFontFamily(string(out)); f != "" {
 			family = f
 		}
@@ -46,6 +50,41 @@ func systemFontPaths() ([4]string, float32) {
 	}
 	wg.Wait()
 	return paths, size
+}
+
+// kdeFont returns the family and pixel size of Plasma's general font. Plasma
+// stores it only once it is changed, so without one this is Plasma's default.
+// GNOME's setting is no guide here: it holds Plasma's font only if
+// kde-gtk-config is installed to copy it there.
+func kdeFont() (string, float32) {
+	for _, d := range xdgConfigDirs() {
+		if family, size := qtFont(iniValue(filepath.Join(d, "kdeglobals"), "General", "font")); family != "" {
+			return family, size
+		}
+	}
+	return "Noto Sans", pointsToPixels(10)
+}
+
+// qtFont takes the family and pixel size from a font as Qt stores it:
+// "family,points,pixels,...", with -1 for whichever size isn't set.
+func qtFont(desc string) (string, float32) {
+	fields := strings.Split(desc, ",")
+	family := strings.TrimSpace(fields[0])
+	if family == "" || len(fields) < 3 {
+		return family, 0
+	}
+	if points, err := strconv.ParseFloat(strings.TrimSpace(fields[1]), 32); err == nil && points > 0 {
+		return family, pointsToPixels(points)
+	}
+	if pixels, err := strconv.ParseFloat(strings.TrimSpace(fields[2]), 32); err == nil && pixels > 0 {
+		return family, float32(pixels)
+	}
+	return family, 0
+}
+
+// pointsToPixels converts to whole pixels at 96 DPI.
+func pointsToPixels(points float64) float32 {
+	return float32(math.Round(points * 96 / 72))
 }
 
 // gtkFontFamily takes the family from a GTK font description as gsettings
@@ -71,5 +110,5 @@ func gtkFontPixels(setting string) float32 {
 	if err != nil || points <= 0 {
 		return 0
 	}
-	return float32(math.Round(points * 96 / 72))
+	return pointsToPixels(points)
 }

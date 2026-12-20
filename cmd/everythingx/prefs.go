@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/theme"
 )
 
 // Theme modes. themeSystem follows the desktop's light or dark setting.
@@ -70,6 +71,7 @@ type appPrefs struct {
 	// RememberLayout keeps the column widths and sort order across launches.
 	RememberLayout bool
 	ColumnWidths   [numColumns]float32 // 0 means the default width
+	ColumnTextSize float32             // the text size ColumnWidths were set at, 0 if not known
 	SortCol        int                 // a column; the results are always sorted by one
 	SortAsc        bool
 }
@@ -107,6 +109,7 @@ const (
 	keyCloseOnEscape  = "closeOnEscape"
 	keyRememberLayout = "rememberLayout"
 	keyColumnWidths   = "columnWidths"
+	keyColumnTextSize = "columnTextSize"
 	keySortCol        = "sortColumn"
 	keySortAsc        = "sortAscending"
 )
@@ -163,6 +166,7 @@ func loadPrefs(store fyne.Preferences) appPrefs {
 			p.ColumnWidths[i] = float32(w)
 		}
 	}
+	p.ColumnTextSize = float32(store.Float(keyColumnTextSize))
 	return p
 }
 
@@ -186,19 +190,38 @@ func (p appPrefs) save(store fyne.Preferences) {
 		widths[i] = float64(w)
 	}
 	store.SetFloatList(keyColumnWidths, widths)
+	store.SetFloat(keyColumnTextSize, float64(p.ColumnTextSize))
 	store.SetInt(keySortCol, p.SortCol)
 	store.SetBool(keySortAsc, p.SortAsc)
 }
 
+// baseTextSize is Fyne's text size, which defaultColumnWidths are set for.
+func baseTextSize() float32 {
+	return theme.DefaultTheme().Size(theme.SizeNameText)
+}
+
+// textSize is the size text is drawn at with these preferences, which depends
+// on the desktop's font as well as the text scale.
+func (p appPrefs) textSize() float32 {
+	var th everythingxTheme
+	th.setPrefs(p)
+	return th.Size(theme.SizeNameText)
+}
+
 // columnWidth is the width to give column col: the remembered one, if there
-// is one and layout is remembered, else the default fitted to the text size
-// (see fitColumnWidths). A remembered width was set at the text size in use,
-// so it is taken as is.
+// is one and layout is remembered, else the default. Either is fitted to the
+// text size (see fitColumnWidths), which for a remembered width may have
+// changed since, with the desktop's font.
 func (p appPrefs) columnWidth(col int) float32 {
 	if p.RememberLayout && p.ColumnWidths[col] > 0 {
-		return p.ColumnWidths[col]
+		setAt := p.ColumnTextSize
+		if setAt <= 0 {
+			// Versions that didn't store it drew with Fyne's size, scaled.
+			setAt = baseTextSize() * float32(p.TextScale)
+		}
+		return fitColumnWidths(p.ColumnWidths, p.textSize()/setAt)[col]
 	}
-	return fitColumnWidths(defaultColumnWidths, float32(p.TextScale))[col]
+	return fitColumnWidths(defaultColumnWidths, p.textSize()/baseTextSize())[col]
 }
 
 // minPathWidth is as narrow as fitColumnWidths makes the Path column.
@@ -210,6 +233,9 @@ const minPathWidth = 200
 // difference, so the table keeps its overall width and those columns stay on
 // screen; a long path truncates with an ellipsis anyway. Name keeps its width.
 func fitColumnWidths(widths [numColumns]float32, ratio float32) [numColumns]float32 {
+	if ratio == 1 {
+		return widths // keep a Path column dragged below minPathWidth
+	}
 	var grown float32
 	for _, col := range []int{2, 3} {
 		w := widths[col] * ratio
