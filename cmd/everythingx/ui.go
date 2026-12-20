@@ -922,7 +922,7 @@ func makeTable() *widget.Table {
 			var highlight color.Color = color.Transparent
 			switch {
 			case selected:
-				highlight = theme.Color(theme.ColorNamePrimary)
+				highlight = theme.Color(colorNameSelectedRow)
 			case id.Row == hoveredRow:
 				highlight = theme.Color(theme.ColorNameHover)
 			}
@@ -1252,6 +1252,7 @@ func loadUI(db *sql.DB, instanceLn net.Listener) {
 		sortCol, sortAsc = prefs.SortCol, prefs.SortAsc
 	}
 	loadSystemFonts()
+	systemColors = loadSystemColors()
 	appTheme.setPrefs(prefs)
 	a.Settings().SetTheme(appTheme)
 	w := a.NewWindow(AppName)
@@ -1336,13 +1337,14 @@ func loadUI(db *sql.DB, instanceLn net.Listener) {
 		})
 	}
 
+	listBackground := canvas.NewRectangle(appTheme.Color(colorNameList, appTheme.Variant()))
 	content := container.NewBorder(
 		container.NewPadded(entry),
 		container.NewVBox(widget.NewSeparator(),
 			container.NewBorder(nil, nil, nil, indexStatus, statusBar)),
 		nil,
 		nil,
-		container.NewStack(table, makeEmptyState()),
+		container.NewStack(listBackground, table, makeEmptyState()),
 	)
 
 	w.SetContent(fynetooltip.AddWindowToolTipLayer(content, w.Canvas()))
@@ -1376,9 +1378,21 @@ func loadUI(db *sql.DB, instanceLn net.Listener) {
 	// desktop, needs the logo that reads on the new background.
 	a.Settings().AddListener(func(fyne.Settings) {
 		fyne.Do(func() {
+			listBackground.FillColor = appTheme.Color(colorNameList, appTheme.Variant())
+			listBackground.Refresh()
 			if res := logoResource(); emptyLogo != nil && emptyLogo.Resource != res {
 				emptyLogo.Resource = res
 				emptyLogo.Refresh()
+			}
+		})
+	})
+	watchSystemColors(func() {
+		c := loadSystemColors()
+		fyne.Do(func() {
+			// kdeglobals also contains settings unrelated to colour.
+			if c != nil && *c != *systemColors {
+				systemColors = c
+				applyAppearance()
 			}
 		})
 	})

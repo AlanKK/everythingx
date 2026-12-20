@@ -15,6 +15,12 @@ const colorNameMatch fyne.ThemeColorName = "everythingxMatch"
 // read better than Fyne's separator colour does on a white list.
 const colorNameGrid fyne.ThemeColorName = "everythingxGrid"
 
+// Results list colours. Fyne's background and primary are the fallbacks.
+const (
+	colorNameList        fyne.ThemeColorName = "everythingxList"
+	colorNameSelectedRow fyne.ThemeColorName = "everythingxSelectedRow"
+)
+
 var (
 	gridLight = color.NRGBA{R: 0xc5, G: 0xc7, B: 0xc8, A: 0xff}
 	gridDark  = color.NRGBA{R: 0x3d, G: 0x3e, B: 0x42, A: 0xff}
@@ -119,6 +125,12 @@ func (th *everythingxTheme) Variant() fyne.ThemeVariant {
 	if th.forced {
 		return th.variant
 	}
+	if systemColors != nil {
+		if systemColors.dark() {
+			return theme.VariantDark
+		}
+		return theme.VariantLight
+	}
 	return fyne.CurrentApp().Settings().ThemeVariant()
 }
 
@@ -148,8 +160,8 @@ func robotoMono(s fyne.TextStyle) fyne.Resource {
 }
 
 func (th *everythingxTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
-	if th.forced {
-		v = th.variant
+	if th.forced || systemColors != nil {
+		v = th.Variant()
 	}
 
 	if n == colorNameMatch {
@@ -164,7 +176,7 @@ func (th *everythingxTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) co
 		// derive them here too or the selected row clashes with the accent.
 		// The alphas are the ones Fyne's default theme uses.
 		switch n {
-		case theme.ColorNamePrimary, theme.ColorNameHyperlink:
+		case theme.ColorNamePrimary, theme.ColorNameHyperlink, colorNameSelectedRow:
 			return a.color
 		case theme.ColorNameForegroundOnPrimary:
 			return a.onColor
@@ -172,6 +184,19 @@ func (th *everythingxTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) co
 			return withAlpha(a.color, 0x2a)
 		case theme.ColorNameSelection:
 			return withAlpha(a.color, 0x40)
+		}
+	} else if c := systemColors; c != nil {
+		switch n {
+		case theme.ColorNamePrimary, theme.ColorNameHyperlink:
+			return c.accent
+		case theme.ColorNameForegroundOnPrimary:
+			return c.selectionText
+		case theme.ColorNameFocus:
+			return withAlpha(c.accent, 0x2a)
+		case theme.ColorNameSelection:
+			return withAlpha(c.accent, 0x40)
+		case colorNameSelectedRow:
+			return c.selection
 		}
 	}
 
@@ -185,6 +210,23 @@ func (th *everythingxTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) co
 			return gridDark
 		}
 		return gridLight
+	}
+
+	if c := systemColors; c != nil && !th.forced {
+		switch n {
+		case theme.ColorNameBackground, theme.ColorNameMenuBackground, theme.ColorNameOverlayBackground:
+			return c.window
+		case theme.ColorNameForeground:
+			return c.windowText
+		case theme.ColorNameInputBackground, colorNameList:
+			return c.list
+		}
+	}
+	switch n {
+	case colorNameList:
+		n = theme.ColorNameBackground
+	case colorNameSelectedRow:
+		n = theme.ColorNamePrimary
 	}
 
 	return theme.DefaultTheme().Color(n, v)

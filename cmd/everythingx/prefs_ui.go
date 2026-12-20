@@ -88,7 +88,11 @@ func appearanceTab() fyne.CanvasObject {
 		}
 	}
 
-	accent := newSwatchRow(defaultAccentName,
+	accentDefault := defaultAccentName
+	if systemColors != nil {
+		accentDefault = ""
+	}
+	accent := newSwatchRow(accentDefault,
 		func() string { return prefs.Accent },
 		func(name string) { prefs.Accent = name; appearanceChanged() })
 	match := newSwatchRow(defaultMatchName,
@@ -447,9 +451,15 @@ func newSwatchRow(defaultName string, get func() string, set func(string)) fyne.
 		return defaultName
 	}
 
+	colors := accentColors
+	// An empty default is the desktop's accent.
+	if defaultName == "" {
+		colors = append([]namedColor{{label: "System", color: systemColors.accent}}, colors...)
+	}
+
 	name := widget.NewLabel("")
 	updateName := func() {
-		for _, c := range accentColors {
+		for _, c := range colors {
 			if c.name == current() {
 				name.SetText(c.label)
 				if c.name == defaultName {
@@ -460,7 +470,7 @@ func newSwatchRow(defaultName string, get func() string, set func(string)) fyne.
 	}
 
 	var swatches []fyne.CanvasObject
-	for _, c := range accentColors {
+	for _, c := range colors {
 		s := &colorSwatch{color: c.color}
 		s.selected = func() bool { return current() == c.name }
 		s.onTapped = func() {
