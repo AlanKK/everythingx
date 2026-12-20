@@ -3,7 +3,7 @@ module github.com/AlanKK/everythingx
 go 1.27.4
 
 require (
-	fyne.io/fyne/v2 v2.8.4
+	fyne.io/fyne/v2 v2.8.5
 	github.com/dweymouth/fyne-tooltip v0.5.0
 	github.com/fsnotify/fsevents v0.2.0
 	github.com/fsnotify/fsnotify v1.10.1
@@ -13,7 +13,7 @@ require (
 	github.com/rymdport/portal v0.4.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sys v0.51.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
