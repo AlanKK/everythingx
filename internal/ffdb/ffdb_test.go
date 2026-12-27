@@ -425,15 +425,9 @@ func TestOpenDB(t *testing.T) {
 		t.Fatalf("Expected PRAGMA journal_mode to be 'wal', got %s", journalMode)
 	}
 
-	// Verify prepared statements
+	// Verify the prepared search statement.
 	if prefixSearchStmt == nil {
 		t.Fatalf("Expected prefixSearchStmt to be prepared, but it is nil")
-	}
-	if insertStmt == nil {
-		t.Fatalf("Expected insertStmt to be prepared, but it is nil")
-	}
-	if deleteStmt == nil {
-		t.Fatalf("Expected deleteStmt to be prepared, but it is nil")
 	}
 }
 
@@ -989,4 +983,37 @@ func TestBulkStoreEvents_WritesInsideTransaction(t *testing.T) {
 	}
 
 	assertCount(t, db, 2, "after a batch with a duplicate and a delete")
+}
+
+func TestWritesAfterOpeningAnotherDB(t *testing.T) {
+	first, err := CreateDB(filepath.Join(t.TempDir(), "first.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	first.SetMaxOpenConns(1)
+
+	second, err := CreateDB(filepath.Join(t.TempDir(), "second.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+
+	events := []shared.EventRecord{
+		{Filename: "event.txt", Path: "/event.txt", ObjectType: shared.ItemIsFile, FoundOnScan: true},
+	}
+	if err := BulkStoreEvents(first, &events); err != nil {
+		t.Errorf("writing events to first DB: %v", err)
+	}
+
+	// Fill one complete batch so BulkInsertRecords flushes it.
+	defer func() { records = nil }()
+	for i := 0; i < 1000; i++ {
+		name := fmt.Sprintf("file-%d", i)
+		if err := BulkInsertRecords(first, name, "/"+name); err != nil {
+			t.Fatalf("inserting into first DB: %v", err)
+		}
+	}
+	assertCount(t, first, 1001, "all writes target the first DB")
+	assertCount(t, second, 0, "the second DB should be untouched")
 }

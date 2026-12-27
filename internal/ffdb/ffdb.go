@@ -25,10 +25,6 @@ var prefixSearchStmt *sql.Stmt
 var trigramSearchStmt *sql.Stmt
 var globFTSStmt *sql.Stmt
 var globScanStmt *sql.Stmt
-var insertStmt *sql.Stmt
-var deleteStmt *sql.Stmt
-var deleteDirStmt *sql.Stmt
-var renameDirStmt *sql.Stmt
 var fullPathLikeStmt *sql.Stmt
 
 // Creates and opens a new database at the given pathname.
@@ -44,7 +40,7 @@ func CreateDB(pathname string) (*sql.DB, error) {
 
 	createTablesAndIndexes(db)
 	configureDB(db)
-	prepareStatements(db)
+	prepareReadStatements(db)
 
 	return db, err
 }
@@ -63,7 +59,7 @@ func OpenDB(pathname string) (*sql.DB, error) {
 
 	configureDB(db)
 	migrateSearchName(db)
-	prepareStatements(db)
+	prepareReadStatements(db)
 
 	return db, err
 }
@@ -117,12 +113,6 @@ func configureDB(db *sql.DB) {
 	if err != nil {
 		log.Fatal(err)
 	}
-}
-
-// Prepares the SQL statements for later use.
-func prepareStatements(db *sql.DB) {
-	prepareReadStatements(db)
-	prepareWriteStatements(db)
 }
 
 // readMu guards the read statements and searchNameEnabled, which are
@@ -291,30 +281,12 @@ func refreshReadStatements() {
 // normalization.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 
-func prepareWriteStatements(db *sql.DB) {
-	var err error
-
-	insertStmt, err = db.Prepare("INSERT INTO files (filename, fullpath, event_id, object_type, search_name) VALUES (?, ?, ?, ?, ?)")
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	deleteStmt, err = db.Prepare("DELETE FROM files WHERE fullpath = ?")
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	deleteDirStmt, err = db.Prepare("DELETE FROM files WHERE fullpath = ? OR (fullpath > ? AND fullpath < ?)")
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	renameDirStmt, err = db.Prepare("UPDATE files SET fullpath = ? || SUBSTR(fullpath, LENGTH(?) + 1), filename = CASE WHEN fullpath = ? THEN ? ELSE filename END, search_name = CASE WHEN fullpath = ? THEN ? ELSE search_name END WHERE fullpath = ? OR (fullpath > ? AND fullpath < ?)")
-	if err != nil {
-		log.Fatal(err)
-	}
-
-}
+const (
+	insertSQL    = "INSERT INTO files (filename, fullpath, event_id, object_type, search_name) VALUES (?, ?, ?, ?, ?)"
+	deleteSQL    = "DELETE FROM files WHERE fullpath = ?"
+	deleteDirSQL = "DELETE FROM files WHERE fullpath = ? OR (fullpath > ? AND fullpath < ?)"
+	renameDirSQL = "UPDATE files SET fullpath = ? || SUBSTR(fullpath, LENGTH(?) + 1), filename = CASE WHEN fullpath = ? THEN ? ELSE filename END, search_name = CASE WHEN fullpath = ? THEN ? ELSE search_name END WHERE fullpath = ? OR (fullpath > ? AND fullpath < ?)"
+)
 
 // globSearch returns up to limit names that match g, in filename order (all
 // of them when limit is negative). The caller holds readMu.
@@ -480,7 +452,10 @@ func BulkInsertRecords(db *sql.DB, filename string, path string) error {
 		}
 		defer tx.Rollback()
 
-		txInsert := tx.Stmt(insertStmt)
+		txInsert, err := tx.Prepare(insertSQL)
+		if err != nil {
+			return err
+		}
 		for _, record := range records {
 			_, err = txInsert.Exec(record.filename, record.path, nil, 0, SearchName(record.filename))
 			if err != nil {
@@ -549,13 +524,24 @@ func BulkStoreEvents(db *sql.DB, eventRecordQueue *[]shared.EventRecord) error {
 	// Rolls back on any early return; a no-op once Commit has succeeded.
 	defer tx.Rollback()
 
-	// The package-level statements are prepared on the *sql.DB. Executing
-	// them directly would take another pooled connection and autocommit each
-	// row, so bind them to this transaction instead.
-	txInsert := tx.Stmt(insertStmt)
-	txDelete := tx.Stmt(deleteStmt)
-	txDeleteDir := tx.Stmt(deleteDirStmt)
-	txRenameDir := tx.Stmt(renameDirStmt)
+	// Prepare on the transaction so opening another database cannot redirect
+	// these writes. Commit or rollback closes the statements.
+	txInsert, err := tx.Prepare(insertSQL)
+	if err != nil {
+		return err
+	}
+	txDelete, err := tx.Prepare(deleteSQL)
+	if err != nil {
+		return err
+	}
+	txDeleteDir, err := tx.Prepare(deleteDirSQL)
+	if err != nil {
+		return err
+	}
+	txRenameDir, err := tx.Prepare(renameDirSQL)
+	if err != nil {
+		return err
+	}
 
 	var num_committed, num_missing, num_duplicate, num_deleted, num_renamed int
 
