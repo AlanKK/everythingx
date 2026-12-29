@@ -46,7 +46,7 @@ func main() {
 	resultChan := make(chan *exec.Cmd)
 	log.Println("Starting service")
 
-	go startService(everythingxd, rootDir, testDirs, dbPath, resultChan)
+	go startService(everythingxd, rootDir, testDirs, dbPath, resultChan, "--nocache")
 	waitForServiceReady(rootDir)
 	log.Println("Done waiting for service to start")
 
@@ -130,11 +130,16 @@ func main() {
 			log.Fatalf("Error in testDirectoryRmRf: %v\n", err)
 		}
 	}
+
+	// Stage 9: Folder renames as a normal install sees them, with caching on
+	if err := testCachedRenames(everythingxd, rootDir); err != nil {
+		log.Fatalf("Error in testCachedRenames: %v\n", err)
+	}
 	log.Println("All tests passed")
 }
 
-func startService(everythingxd string, rootDir string, testDirs string, dbPath string, resultChan chan *exec.Cmd) {
-	args := []string{"--monitor_path=" + testDirs, "--db_path=" + dbPath, "--nocache"}
+func startService(everythingxd string, rootDir string, testDirs string, dbPath string, resultChan chan *exec.Cmd, extraArgs ...string) {
+	args := append([]string{"--monitor_path=" + testDirs, "--db_path=" + dbPath}, extraArgs...)
 	log.Printf("Starting service with args: %v\n", args)
 
 	cmd := exec.Command(everythingxd, args...)
@@ -536,5 +541,108 @@ func testDirectoryRmRf(db *sql.DB, p *Params) error {
 	}
 
 	log.Printf("Directory rm -rf test passed: all %d paths removed from DB", len(allPaths))
+	return nil
+}
+
+// testCachedRenames covers folder renames that depend on how the service
+// batches events (issues #135 and #136). It runs a second service without
+// --nocache and never sends SIGUSR1, since a rescan would hide a rename that
+// was stored wrongly.
+func testCachedRenames(everythingxd string, parentDir string) error {
+	log.Println("Testing folder renames with caching on")
+
+	// Longer than the 10 s flush delay. Each wait starts once the previous
+	// step is in the DB, so the service has been quiet for all of it.
+	const idle = 12 * time.Second
+	// FSEvents latency and the flush delay are 10 s each.
+	const timeout = 60 * time.Second
+
+	rootDir := filepath.Join(parentDir, "cached")
+	testDirs := filepath.Join(rootDir, "testdirs")
+	dbPath := filepath.Join(rootDir, "files.db")
+	if err := os.MkdirAll(testDirs, 0755); err != nil {
+		return err
+	}
+
+	resultChan := make(chan *exec.Cmd, 1)
+	go startService(everythingxd, rootDir, testDirs, dbPath, resultChan)
+	waitForServiceReady(rootDir)
+	cmd := <-resultChan
+	defer cmd.Process.Signal(os.Interrupt)
+
+	db, err := sql.Open("sqlite3", dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	paths := func(names ...string) []string {
+		var full []string
+		for _, name := range names {
+			full = append(full, filepath.Join(testDirs, name))
+		}
+		return full
+	}
+	touch := func(files ...string) error {
+		for _, file := range files {
+			if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(file, nil, 0644); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	rename := func(from, to string) error {
+		return os.Rename(filepath.Join(testDirs, from), filepath.Join(testDirs, to))
+	}
+	expect := func(step string, present, absent []string) error {
+		if !waitForAllInDB(db, present, timeout) {
+			return fmt.Errorf("%s: not all of these are in the DB: %v", step, present)
+		}
+		if !waitForNoneInDB(db, absent, timeout) {
+			return fmt.Errorf("%s: some of these are still in the DB: %v", step, absent)
+		}
+		return nil
+	}
+
+	if err := touch(paths("Proj/n.txt", "Proj/sub/k.txt", "A/a.zip", "C/c.zip")...); err != nil {
+		return err
+	}
+	if err := expect("setup", paths("Proj", "Proj/n.txt", "Proj/sub/k.txt", "A/a.zip", "C/c.zip"), nil); err != nil {
+		return err
+	}
+
+	time.Sleep(idle)
+	if err := rename("Proj", "Ren"); err != nil {
+		return err
+	}
+	if err := expect("rename after an idle period",
+		paths("Ren", "Ren/n.txt", "Ren/sub", "Ren/sub/k.txt"),
+		paths("Proj", "Proj/n.txt", "Proj/sub", "Proj/sub/k.txt")); err != nil {
+		return err
+	}
+
+	time.Sleep(idle)
+	if err := touch(paths("before.txt")...); err != nil {
+		return err
+	}
+	if err := rename("A", "B"); err != nil {
+		return err
+	}
+	if err := rename("C", "A"); err != nil {
+		return err
+	}
+	if err := touch(paths("after.txt")...); err != nil {
+		return err
+	}
+	if err := expect("mv A B; mv C A",
+		paths("before.txt", "after.txt", "A", "A/c.zip", "B", "B/a.zip"),
+		paths("A/a.zip", "C", "C/c.zip")); err != nil {
+		return err
+	}
+
+	log.Println("Folder rename test with caching passed")
 	return nil
 }

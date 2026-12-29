@@ -534,6 +534,53 @@ func CommitRecords(db *sql.DB) error {
 	return nil
 }
 
+// dirRename holds the queue indexes of the two events of a folder rename.
+type dirRename struct{ from, to int }
+
+// pairDirRenames finds the folder renames in a batch. FSEvents reports a
+// rename as two events, the old path followed by the new one, without saying
+// which is which. (Linux records never set IsRename.)
+//
+// Existence on disk only shows the state after the whole batch, so a path that
+// a later rename event names again is treated as reused: "mv A B; mv C A"
+// arrives as A, B, C, A, and the first A is an old path although A exists.
+func pairDirRenames(events []shared.EventRecord) []dirRename {
+	var renames []int // indexes of the folder rename events
+	last := make(map[string]int)
+	for i, e := range events {
+		if e.IsRename && e.ObjectType == shared.ItemIsDir && !e.FoundOnScan {
+			renames = append(renames, i)
+			last[e.Path] = i
+		}
+	}
+
+	var pairs []dirRename
+	paired := make(map[int]bool)
+	for n, i := range renames {
+		if paired[i] {
+			continue
+		}
+		exists := shared.FileExists(events[i].Path)
+		if exists && last[events[i].Path] == i {
+			continue // a new path
+		}
+		for _, j := range renames[n+1:] {
+			to := events[j].Path
+			if !paired[j] && to != events[i].Path && (last[to] > j || shared.FileExists(to)) {
+				pairs = append(pairs, dirRename{i, j})
+				paired[i], paired[j] = true, true
+				break
+			}
+			if exists {
+				// The path may just as well be a folder that arrived from
+				// outside the index, so accept only the very next event.
+				break
+			}
+		}
+	}
+	return pairs
+}
+
 // Stores a batch of events in the database.
 func BulkStoreEvents(db *sql.DB, eventRecordQueue *[]shared.EventRecord) error {
 	if len(*eventRecordQueue) == 0 {
@@ -559,28 +606,37 @@ func BulkStoreEvents(db *sql.DB, eventRecordQueue *[]shared.EventRecord) error {
 
 	var num_committed, num_missing, num_duplicate, num_deleted, num_renamed int
 
-	// Pre-process: detect directory rename pairs.
-	// FSEvents/fanotify fire two events for a rename: one for the old path
-	// (no longer exists) and one for the new path (now exists).
+	// Move the contents of renamed folders first. Pairs are applied in queue
+	// order, so for "mv A B; mv C A" A's rows have left before C's arrive.
 	handled := make(map[int]bool)
-	for i, e := range *eventRecordQueue {
-		if !e.IsRename || e.ObjectType != shared.ItemIsDir || e.FoundOnScan || shared.FileExists(e.Path) {
+	for _, p := range pairDirRenames(*eventRecordQueue) {
+		src, dst := (*eventRecordQueue)[p.from], (*eventRecordQueue)[p.to]
+
+		// With nothing indexed under the old path there is nothing to move,
+		// and clearing the new path would only lose rows ("mv A B; mv B A").
+		// Leave both events to the loop below.
+		var indexed bool
+		err = tx.QueryRow("SELECT EXISTS (SELECT 1 FROM files WHERE fullpath = ? OR (fullpath > ? AND fullpath < ?))",
+			src.Path, src.Path+"/", src.Path+"0").Scan(&indexed)
+		if err != nil {
+			return err
+		}
+		if !indexed {
 			continue
 		}
-		// Old path of a dir rename. Find the new-path partner.
-		for j := i + 1; j < len(*eventRecordQueue); j++ {
-			ej := (*eventRecordQueue)[j]
-			if ej.IsRename && ej.ObjectType == shared.ItemIsDir && !handled[j] && shared.FileExists(ej.Path) {
-				_, err = txRenameDir.Exec(ej.Path, e.Path, e.Path, ej.Filename, e.Path, SearchName(ej.Filename), e.Path, e.Path+"/", e.Path+"0")
-				if err != nil {
-					return err
-				}
-				handled[i] = true
-				handled[j] = true
-				num_renamed++
-				break
-			}
+
+		// Rows still under the new path belong to whatever was there before.
+		// They would violate the UNIQUE index and fail the whole batch.
+		if _, err = txDeleteDir.Exec(dst.Path, dst.Path+"/", dst.Path+"0"); err != nil {
+			return err
 		}
+		_, err = txRenameDir.Exec(dst.Path, src.Path, src.Path, dst.Filename, src.Path, SearchName(dst.Filename), src.Path, src.Path+"/", src.Path+"0")
+		if err != nil {
+			return err
+		}
+		handled[p.from] = true
+		handled[p.to] = true
+		num_renamed++
 	}
 
 	for i, e := range *eventRecordQueue {

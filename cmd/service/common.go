@@ -218,7 +218,8 @@ func scanHomeDirs() {
 
 // Create a delay before writing to the db. FSEvents / fanotify may send
 // create events for files that are quickly deleted or don't exist yet.
-// A background ticker ensures the queue is flushed even when no new events arrive.
+// The delay runs from the first queued event, so the events of one burst (such
+// as the two halves of a folder rename on macOS) are stored together.
 func databaseWriter(db *sql.DB, noCache bool) {
 	log.Println("databaseWriter thread started.")
 
@@ -228,12 +229,22 @@ func databaseWriter(db *sql.DB, noCache bool) {
 		maxQueueSize = 1
 		delayTime = 500 * time.Millisecond
 	}
+	runDatabaseWriter(db, maxQueueSize, delayTime)
+}
 
-	var lastFlushTime time.Time = time.Now()
+// runDatabaseWriter is databaseWriter with the queue limits as parameters.
+func runDatabaseWriter(db *sql.DB, maxQueueSize int, delayTime time.Duration) {
 	var eventRecordQueue = []shared.EventRecord{}
 	log.Printf("Queue %p", &eventRecordQueue)
 
+	// flushTimer runs only while the queue is non-empty.
+	var flushDue time.Time
+	flushTimer := time.NewTimer(delayTime)
+	flushTimer.Stop()
+	defer flushTimer.Stop()
+
 	flush := func() {
+		flushTimer.Stop()
 		err := ffdb.BulkStoreEvents(db, &eventRecordQueue)
 		if err != nil {
 			log.Println("Error writing to db: ", err)
@@ -242,14 +253,21 @@ func databaseWriter(db *sql.DB, noCache bool) {
 		if cap(eventRecordQueue) > 10000 {
 			eventRecordQueue = make([]shared.EventRecord, 0, 1000)
 		}
-		lastFlushTime = time.Now()
 	}
 
-	ticker := time.NewTicker(delayTime)
-	defer ticker.Stop()
-
-	flushIfDue := func() {
-		if time.Since(lastFlushTime) >= delayTime || len(eventRecordQueue) >= maxQueueSize {
+	enqueue := func(records ...shared.EventRecord) {
+		// The timer is not served while events keep coming, so check here
+		// too. An overdue queue is flushed before adding to it: the new
+		// record may be the first half of a rename.
+		if len(eventRecordQueue) > 0 && !time.Now().Before(flushDue) {
+			flush()
+		}
+		if len(eventRecordQueue) == 0 {
+			flushDue = time.Now().Add(delayTime)
+			flushTimer.Reset(delayTime)
+		}
+		eventRecordQueue = append(eventRecordQueue, records...)
+		if len(eventRecordQueue) >= maxQueueSize {
 			flush()
 		}
 	}
@@ -263,8 +281,7 @@ func databaseWriter(db *sql.DB, noCache bool) {
 			if !ok {
 				return
 			}
-			eventRecordQueue = append(eventRecordQueue, *event)
-			flushIfDue()
+			enqueue(*event)
 			continue
 		default:
 		}
@@ -274,16 +291,14 @@ func databaseWriter(db *sql.DB, noCache bool) {
 			if !ok {
 				return
 			}
-			eventRecordQueue = append(eventRecordQueue, *event)
-			flushIfDue()
+			enqueue(*event)
 		case chunk, ok := <-walks:
 			if !ok {
 				walks = nil
 				continue
 			}
-			eventRecordQueue = append(eventRecordQueue, chunk...)
-			flushIfDue()
-		case <-ticker.C:
+			enqueue(chunk...)
+		case <-flushTimer.C:
 			if len(eventRecordQueue) > 0 {
 				flush()
 			}

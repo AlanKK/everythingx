@@ -11,6 +11,7 @@ import (
 	"github.com/AlanKK/everythingx/internal/shared"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Mock implementations for testing
@@ -164,4 +165,93 @@ func TestDatabaseWriterStoresWalkChunks(t *testing.T) {
 		n, err := ffdb.RecordCount(db)
 		return err == nil && n == 1501
 	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// startRenameWriter indexes a folder "old" with nested contents, renames it
+// to "new" on disk and starts a writer with the given flush delay. It returns
+// the two halves of the rename as macOS reports them, and a function that
+// lists the indexed paths relative to the test folder.
+func startRenameWriter(t *testing.T, delay time.Duration) (oldRec, newRec *shared.EventRecord, indexed func() []string) {
+	t.Helper()
+	setupTest()
+
+	dir := t.TempDir()
+	db, err := ffdb.CreateDB(filepath.Join(dir, "test.db"))
+	require.NoError(t, err)
+
+	oldPath, newPath := filepath.Join(dir, "old"), filepath.Join(dir, "new")
+	seed := []shared.EventRecord{
+		{Filename: "old", Path: oldPath, ObjectType: shared.ItemIsDir, FoundOnScan: true},
+		{Filename: "n.txt", Path: oldPath + "/n.txt", FoundOnScan: true},
+		{Filename: "sub", Path: oldPath + "/sub", ObjectType: shared.ItemIsDir, FoundOnScan: true},
+		{Filename: "k.txt", Path: oldPath + "/sub/k.txt", FoundOnScan: true},
+	}
+	require.NoError(t, ffdb.BulkStoreEvents(db, &seed))
+	require.NoError(t, os.Mkdir(newPath, 0o755))
+
+	dbChannel = make(chan *shared.EventRecord, 10)
+	events, done := dbChannel, make(chan struct{})
+	go func() {
+		defer close(done)
+		runDatabaseWriter(db, 100000, delay)
+	}()
+	t.Cleanup(func() {
+		close(events)
+		<-done
+		db.Close()
+		teardownTest()
+	})
+
+	indexed = func() []string {
+		rows, err := db.Query("SELECT fullpath FROM files ORDER BY fullpath")
+		require.NoError(t, err)
+		defer rows.Close()
+		var paths []string
+		for rows.Next() {
+			var p string
+			require.NoError(t, rows.Scan(&p))
+			rel, err := filepath.Rel(dir, p)
+			require.NoError(t, err)
+			paths = append(paths, rel)
+		}
+		return paths
+	}
+	oldRec = &shared.EventRecord{Filename: "old", Path: oldPath, ObjectType: shared.ItemIsDir, IsRename: true}
+	newRec = &shared.EventRecord{Filename: "new", Path: newPath, ObjectType: shared.ItemIsDir, IsRename: true}
+	return oldRec, newRec, indexed
+}
+
+var renamedPaths = []string{"new", "new/n.txt", "new/sub", "new/sub/k.txt"}
+
+// TestDatabaseWriterRenameAfterIdle covers issue #135: the first event after
+// an idle period must wait for the rest of its burst, or a folder rename is
+// split over two batches and its contents stay under the old path.
+func TestDatabaseWriterRenameAfterIdle(t *testing.T) {
+	const delay = 300 * time.Millisecond
+	oldRec, newRec, indexed := startRenameWriter(t, delay)
+
+	time.Sleep(delay + delay/2)
+	dbChannel <- oldRec
+	time.Sleep(delay / 6)
+	dbChannel <- newRec
+
+	time.Sleep(3 * delay)
+	assert.Equal(t, renamedPaths, indexed())
+}
+
+// TestDatabaseWriterDelayStartsAtFirstEvent checks that the flush delay runs
+// from the first queued event and not on a free-running clock, which could
+// go off between the two halves of a rename.
+func TestDatabaseWriterDelayStartsAtFirstEvent(t *testing.T) {
+	const delay = 600 * time.Millisecond
+	oldRec, newRec, indexed := startRenameWriter(t, delay)
+
+	// The halves land on either side of one full delay after startup.
+	time.Sleep(delay * 2 / 3)
+	dbChannel <- oldRec
+	time.Sleep(delay * 2 / 3)
+	dbChannel <- newRec
+
+	time.Sleep(2 * delay)
+	assert.Equal(t, renamedPaths, indexed())
 }
