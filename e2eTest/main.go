@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"database/sql"
 	"fmt"
 	"log"
@@ -169,46 +168,26 @@ func startService(everythingxd string, rootDir string, testDirs string, dbPath s
 	}()
 }
 
-func waitForFileExists(rootDir string) {
-	for {
-		if _, err := os.Stat(filepath.Join(rootDir, "service.log")); os.IsNotExist(err) {
-			time.Sleep(1 * time.Second)
-		} else {
-			break
-		}
-	}
-}
-
+// waitForServiceReady polls the service log until the event listener is up. The
+// whole log is read each time: a bufio.Scanner stops for good at the end of the
+// file, so it would miss lines written after its first pass.
 func waitForServiceReady(rootDir string) {
 	log.Println("Waiting for service to start")
 
 	logFile := filepath.Join(rootDir, "service.log")
-	waitForFileExists(logFile)
-
-	file, err := os.Open(logFile)
-	if err != nil {
-		log.Fatalf("Failed to open log file: %v\n", err)
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
 	deadline := time.Now().Add(60 * time.Second)
-
-	for {
-		if time.Now().After(deadline) {
-			log.Fatalf("Timed out waiting for service to start. Check %s for errors.", logFile)
+	for time.Now().Before(deadline) {
+		// The log does not exist until startService has created it.
+		data, err := os.ReadFile(logFile)
+		if err != nil && !os.IsNotExist(err) {
+			log.Fatalf("Failed to read log file: %v\n", err)
 		}
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.Contains(line, "Event listener ready") {
-				return
-			}
-		}
-		if err := scanner.Err(); err != nil {
-			log.Printf("Error reading stdout: %v\n", err)
+		if strings.Contains(string(data), "Event listener ready") {
+			return
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	log.Fatalf("Timed out waiting for service to start. Check %s for errors.", logFile)
 }
 
 func randomString(n int) string {
