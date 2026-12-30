@@ -392,7 +392,7 @@ func appendGlobResults(results []*shared.SearchResult, g *glob, limit int, opts 
 	if limit >= 0 && len(results) >= limit {
 		return results, nil
 	}
-	globbed, err := globSearch(g, -1, opts)
+	globbed, err := globSearch(g, limit, opts)
 	if err != nil {
 		return nil, err
 	}

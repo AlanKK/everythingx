@@ -224,10 +224,12 @@ func classRune(r rune) string {
 
 // HighlightSpans returns the byte ranges of name to highlight for a search
 // for term. For a glob, those are the parts of name that the pattern's
-// literal runs matched; "*", "?" and classes are not highlighted. For a glob
-// the result is never nil, though it is empty when name does not match or the
-// pattern has no literal parts. It is nil only for a literal term, and callers
-// then fall back to shared.SplitFileName.
+// literal runs matched; "*", "?" and classes are not highlighted. The result
+// is nil for a literal term, and for a term whose only wildcards are
+// compatibility forms when name does not match it as a glob (a literal match,
+// see Search); callers then fall back to shared.SplitFileName. Otherwise it is
+// not nil, though it is empty when name does not match or the pattern has no
+// literal parts.
 func HighlightSpans(name, term string) [][2]int {
 	g, ok := parseGlob(SearchName(term))
 	if !ok {
@@ -268,9 +270,14 @@ func escapeCompatWildcards(term string) string {
 	var b strings.Builder
 	for _, r := range term {
 		if r >= utf8.RuneSelf {
-			switch n := norm.NFKC.String(string(r)); n {
-			case "*", "?", "[", `\`:
-				b.WriteString(`\` + n)
+			// "⁉" and friends become two characters, so escape each one.
+			if n := norm.NFKC.String(string(r)); strings.ContainsAny(n, "*?[\\") {
+				for _, c := range n {
+					if strings.ContainsRune("*?[\\", c) {
+						b.WriteByte('\\')
+					}
+					b.WriteRune(c)
+				}
 				continue
 			}
 		}

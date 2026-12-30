@@ -240,6 +240,7 @@ func TestSearch_FullwidthWildcardAlsoLiteral(t *testing.T) {
 	globDB(t,
 		"本当に勇者？ 第1巻.zip", "なぜ？どうして？.pdf", "＊重要＊ 会議メモ.txt",
 		"photo.jpg", "PHOTO2.JPG", "Why？ notes.txt", "aX", "a？b",
+		"本当⁉ 第1巻.zip", "えっ⁇.txt", "まさか⁈.txt",
 	)
 
 	// Literal matches, which a glob alone did not find.
@@ -247,6 +248,10 @@ func TestSearch_FullwidthWildcardAlsoLiteral(t *testing.T) {
 	assertNames(t, "なぜ？どうして？", "なぜ？どうして？.pdf")
 	assertNames(t, "＊重要＊", "＊重要＊ 会議メモ.txt")
 	assertNames(t, "Why？", "Why？ notes.txt")
+	// NFKC turns each of these into two characters ("!?", "??", "?!").
+	assertNames(t, "本当⁉", "本当⁉ 第1巻.zip")
+	assertNames(t, "えっ⁇", "えっ⁇.txt")
+	assertNames(t, "まさか⁈", "まさか⁈.txt")
 	// Still a glob as well: "＊.jpg" matches no name literally.
 	assertNames(t, "＊.jpg", "photo.jpg", "PHOTO2.JPG")
 	// Both kinds: "a？" is in "a？b"; as a glob it matches "aX" (and "a？b"
@@ -270,12 +275,39 @@ func TestSearch_FullwidthWildcardAlsoLiteral(t *testing.T) {
 	}
 }
 
+// The limit is reached partway through the glob matches: the literal match
+// comes first, and the glob matches fill only what is left.
+func TestSearch_FullwidthWildcardLimit(t *testing.T) {
+	globDB(t, "a？b", "aW", "aX", "aY", "aZ")
+
+	for limit, want := range map[int][]string{
+		3:  {"a？b", "aW", "aX"},
+		-1: {"a？b", "aW", "aX", "aY", "aZ"},
+	} {
+		results, err := PrefixSearch("a？", limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range results {
+			got = append(got, filepath.Base(r.Fullpath))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("search %q with limit %d = %v, want %v", "a？", limit, got, want)
+		}
+	}
+}
+
 func TestOnlyCompatWildcards(t *testing.T) {
 	for term, want := range map[string]bool{
 		"勇者？":    true,
 		"＊.jpg":  true,
 		"﹖x":     true, // small question mark
 		"x︖":     true, // vertical question mark
+		"本当⁉":    true,
+		"え⁇":     true,
+		"か⁈":     true,
+		"本当⁉?":   false,
 		"＊.jpg?": false,
 		"*勇者？*":  false,
 	} {

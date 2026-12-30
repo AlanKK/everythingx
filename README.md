@@ -64,6 +64,7 @@ ev 'mypackage*.bb'
 
 - Because the whole name must match, `*.bb` doesn't find `x.bbappend`. Use `*foo*` to match `foo` anywhere.
 - Square brackets alone don't make a pattern, so `ev 'Movie [1080p].mkv'` is still a plain search. Backslash escapes apply only inside a pattern: `ev 'a\**'` finds names starting with `a*`, but `ev 'a\*b'`, which has no unescaped wildcard, is a plain search for `a\*b`.
+- Fullwidth `？` and `＊` are wildcards too, and also match literally: unless the term has an ASCII `*` or `?`, names that contain it as typed are listed first.
 - Quote patterns, or set up your shell as described below. Otherwise the shell expands an unquoted pattern against the current directory before `ev` runs. If it expands to several file names, `ev` searches the first, ignores the rest and prints a hint. If it expands to a single name, `ev` can't tell and silently searches for that name.
 - Patterns are fast when they contain 3 or more literal characters in a row (`lib*.so`, `mypackage*.bb`). Patterns without that, such as `*.c` or `a?b*`, check every name in the index and take a second or two on a large index.
 
