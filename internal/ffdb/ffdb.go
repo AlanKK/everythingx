@@ -361,19 +361,62 @@ func PrefixSearch(prefix string, limit int) ([]*shared.SearchResult, error) {
 
 // Search is PrefixSearch with options.
 func Search(prefix string, limit int, opts SearchOptions) ([]*shared.SearchResult, error) {
-	var rows *sql.Rows
-	var err error
-
 	refreshReadStatements()
 	readMu.RLock()
 	defer readMu.RUnlock()
 
+	raw := prefix
 	if searchNameEnabled {
 		prefix = SearchName(prefix)
 	}
 	if g, ok := parseGlob(prefix); ok {
-		return globSearch(g, limit, opts)
+		if !searchNameEnabled || !onlyCompatWildcards(raw) {
+			return globSearch(g, limit, opts)
+		}
+		// The only wildcards are fullwidth (or other compatibility) forms,
+		// which are also ordinary characters in file names: "？" stands in
+		// for "?", which Windows does not allow in names. Return the literal
+		// matches first, then the glob matches.
+		literal, err := literalSearch(prefix, limit, opts)
+		if err != nil {
+			return nil, err
+		}
+		return appendGlobResults(literal, g, limit, opts)
 	}
+	return literalSearch(prefix, limit, opts)
+}
+
+// appendGlobResults appends the matches of g that are not already in results,
+// up to limit results in all (no limit when limit is negative).
+func appendGlobResults(results []*shared.SearchResult, g *glob, limit int, opts SearchOptions) ([]*shared.SearchResult, error) {
+	if limit >= 0 && len(results) >= limit {
+		return results, nil
+	}
+	globbed, err := globSearch(g, limit, opts)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(results))
+	for _, r := range results {
+		seen[r.Fullpath] = true
+	}
+	for _, r := range globbed {
+		if limit >= 0 && len(results) >= limit {
+			break
+		}
+		if !seen[r.Fullpath] {
+			results = append(results, r)
+		}
+	}
+	return results, nil
+}
+
+// literalSearch is the substring search for a term that is not a glob. The
+// caller holds readMu and has normalized prefix.
+func literalSearch(prefix string, limit int, opts SearchOptions) ([]*shared.SearchResult, error) {
+	var rows *sql.Rows
+	var err error
+
 	showHidden := !opts.HideHidden
 	// Trigram needs 3 characters, not bytes: a 2-character CJK term is 6 bytes.
 	if utf8.RuneCountInString(prefix) >= 3 && trigramSearchStmt != nil {

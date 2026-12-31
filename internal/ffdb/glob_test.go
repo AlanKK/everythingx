@@ -229,3 +229,102 @@ func TestSearch_GlobUnmigrated(t *testing.T) {
 	assertNames(t, "mypackage*.bb", "mypackage_1.0.bb")
 	assertNames(t, "*.c", "a.c")
 }
+
+// TestSearch_FullwidthWildcardAlsoLiteral covers names that contain a
+// fullwidth "？" or "＊". Windows does not allow "?" or "*" in file names, so
+// titles use the fullwidth forms instead. NFKC turns them into "?" and "*",
+// which made a term copied from such a name a whole-name glob that matched
+// nothing. A term whose only wildcards are fullwidth now returns the literal
+// matches first, and then the glob matches.
+func TestSearch_FullwidthWildcardAlsoLiteral(t *testing.T) {
+	globDB(t,
+		"本当に勇者？ 第1巻.zip", "なぜ？どうして？.pdf", "＊重要＊ 会議メモ.txt",
+		"photo.jpg", "PHOTO2.JPG", "Why？ notes.txt", "aX", "a？b",
+		"本当⁉ 第1巻.zip", "えっ⁇.txt", "まさか⁈.txt",
+	)
+
+	// Literal matches, which a glob alone did not find.
+	assertNames(t, "本当に勇者？", "本当に勇者？ 第1巻.zip")
+	assertNames(t, "なぜ？どうして？", "なぜ？どうして？.pdf")
+	assertNames(t, "＊重要＊", "＊重要＊ 会議メモ.txt")
+	assertNames(t, "Why？", "Why？ notes.txt")
+	// NFKC turns each of these into two characters ("!?", "??", "?!").
+	assertNames(t, "本当⁉", "本当⁉ 第1巻.zip")
+	assertNames(t, "えっ⁇", "えっ⁇.txt")
+	assertNames(t, "まさか⁈", "まさか⁈.txt")
+	// Still a glob as well: "＊.jpg" matches no name literally.
+	assertNames(t, "＊.jpg", "photo.jpg", "PHOTO2.JPG")
+	// Both kinds: "a？" is in "a？b"; as a glob it matches "aX" (and "a？b"
+	// does not match it, being three characters).
+	assertNames(t, "a？", "a？b", "aX")
+	// An ASCII wildcard keeps the term a pure glob.
+	assertNames(t, "本当に勇者?")
+	assertNames(t, "*勇者？*", "本当に勇者？ 第1巻.zip")
+
+	// Literal matches come first.
+	results, err := PrefixSearch("a？", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 2 || filepath.Base(results[0].Fullpath) != "a？b" {
+		t.Errorf("search %q: want the literal match a？b first, got %v", "a？", results)
+	}
+	// limit counts both kinds together.
+	if results, err = PrefixSearch("a？", 1); err != nil || len(results) != 1 {
+		t.Errorf("search %q with limit 1: got %d results, err %v", "a？", len(results), err)
+	}
+}
+
+// The limit is reached partway through the glob matches: the literal match
+// comes first, and the glob matches fill only what is left.
+func TestSearch_FullwidthWildcardLimit(t *testing.T) {
+	globDB(t, "a？b", "aW", "aX", "aY", "aZ")
+
+	for limit, want := range map[int][]string{
+		3:  {"a？b", "aW", "aX"},
+		-1: {"a？b", "aW", "aX", "aY", "aZ"},
+	} {
+		results, err := PrefixSearch("a？", limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range results {
+			got = append(got, filepath.Base(r.Fullpath))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("search %q with limit %d = %v, want %v", "a？", limit, got, want)
+		}
+	}
+}
+
+func TestOnlyCompatWildcards(t *testing.T) {
+	for term, want := range map[string]bool{
+		"勇者？":    true,
+		"＊.jpg":  true,
+		"﹖x":     true, // small question mark
+		"x︖":     true, // vertical question mark
+		"本当⁉":    true,
+		"え⁇":     true,
+		"か⁈":     true,
+		"本当⁉?":   false,
+		"＊.jpg?": false,
+		"*勇者？*":  false,
+	} {
+		if got := onlyCompatWildcards(term); got != want {
+			t.Errorf("onlyCompatWildcards(%q) = %v, want %v", term, got, want)
+		}
+	}
+}
+
+func TestHighlightSpans_FullwidthWildcardLiteralMatch(t *testing.T) {
+	// The literal match is highlighted by the caller (nil), not as an
+	// empty glob match.
+	if got := HighlightSpans("本当に勇者？ 第1巻.zip", "本当に勇者？"); got != nil {
+		t.Errorf("HighlightSpans = %v, want nil", got)
+	}
+	// A glob match is still highlighted as a glob.
+	if got := HighlightSpans("photo.jpg", "＊.jpg"); !reflect.DeepEqual(got, [][2]int{{5, 9}}) {
+		t.Errorf("HighlightSpans = %v, want [[5 9]]", got)
+	}
+}
